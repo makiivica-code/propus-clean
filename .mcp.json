@@ -7,6 +7,14 @@
         "PAPERLESS_BASE_URL": "https://paperless.propus.ch",
         "PAPERLESS_API_TOKEN": "${PAPERLESS_API_TOKEN}"
       }
+    },
+    "paperless-mcp": {
+      "command": "npx",
+      "args": ["-y", "@baruchiro/paperless-mcp@latest"],
+      "env": {
+        "PAPERLESS_URL": "https://paperless.propus.ch",
+        "PAPERLESS_API_KEY": "${PAPERLESS_API_TOKEN}"
+      }
     }
   }
 }
