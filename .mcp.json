@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "paperless": {
+      "command": "node",
+      "args": ["mcp-paperless/dist/index.js"],
+      "env": {
+        "PAPERLESS_BASE_URL": "https://paperless.propus.ch",
+        "PAPERLESS_API_TOKEN": "${PAPERLESS_API_TOKEN}"
+      }
+    }
+  }
+}
