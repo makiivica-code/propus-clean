@@ -17,8 +17,10 @@ via the `paperless` MCP server (tools prefixed `mcp__paperless__*`, e.g.
    `claude mcp add`). Do not attempt to fetch `paperless.propus.ch` directly with WebFetch — it
    requires authentication.
 2. Turn the user's request into a short search query (keywords only — correspondent name,
-   subject, document type). Translate/normalize German medical or administrative terms if useful
-   (e.g. "Gynäkologie" stays as-is, it's a real OCR term likely to appear verbatim).
+   subject, document type). This works for any kind of document (invoices, medical letters,
+   contracts, official mail, receipts, etc.), not just a specific case. Keep proper nouns
+   (institution/person names, specific terms) as-is since they're likely to appear verbatim in
+   the OCR'd text.
 3. Call `search_documents` with that query. If the user mentioned a sender/institution, also pass
    it as `correspondent`.
 4. If there are zero results, retry once with a broader or alternate query (fewer keywords, or a
