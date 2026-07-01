@@ -2,6 +2,11 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { config } from "dotenv";
+import { fileURLToPath } from "url";
+import path from "path";
+
+config({ path: path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".env") });
 
 const BASE_URL = process.env.PAPERLESS_BASE_URL?.replace(/\/+$/, "");
 const API_TOKEN = process.env.PAPERLESS_API_TOKEN;
