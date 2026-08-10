@@ -2,6 +2,23 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Load mcp-paperless/.env (gitignored) so PAPERLESS_BASE_URL/PAPERLESS_API_TOKEN
+// don't have to be exported into the parent process's environment.
+const envPath = join(dirname(fileURLToPath(import.meta.url)), "..", ".env");
+if (existsSync(envPath)) {
+  for (const line of readFileSync(envPath, "utf-8").split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq === -1) continue;
+    const key = trimmed.slice(0, eq).trim();
+    if (!(key in process.env)) process.env[key] = trimmed.slice(eq + 1).trim();
+  }
+}
 
 const BASE_URL = process.env.PAPERLESS_BASE_URL?.replace(/\/+$/, "");
 const API_TOKEN = process.env.PAPERLESS_API_TOKEN;
