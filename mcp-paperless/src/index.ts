@@ -31,25 +31,42 @@ if (!BASE_URL || !API_TOKEN) {
 }
 
 type Params = Record<string, string | number | boolean | undefined>;
+type Method = "GET" | "POST" | "PATCH" | "DELETE";
 
-async function paperlessFetch(path: string, params?: Params): Promise<any> {
+async function paperlessRequest(
+  path: string,
+  opts: { method?: Method; params?: Params; json?: unknown; form?: FormData } = {}
+): Promise<any> {
+  const { method = "GET", params, json, form } = opts;
   const url = new URL(`${BASE_URL}${path}`);
   if (params) {
     for (const [key, value] of Object.entries(params)) {
       if (value !== undefined) url.searchParams.set(key, String(value));
     }
   }
-  const res = await fetch(url, {
-    headers: {
-      Authorization: `Token ${API_TOKEN}`,
-      Accept: "application/json",
-    },
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`Paperless API error ${res.status} ${res.statusText}: ${body.slice(0, 500)}`);
+  const headers: Record<string, string> = {
+    Authorization: `Token ${API_TOKEN}`,
+    Accept: "application/json",
+  };
+  let body: BodyInit | undefined;
+  if (form) {
+    body = form;
+  } else if (json !== undefined) {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(json);
   }
-  return res.json();
+  const res = await fetch(url, { method, headers, body });
+  if (!res.ok) {
+    const errBody = await res.text().catch(() => "");
+    throw new Error(`Paperless API error ${res.status} ${res.statusText}: ${errBody.slice(0, 500)}`);
+  }
+  if (res.status === 204) return null;
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
+}
+
+async function paperlessFetch(path: string, params?: Params): Promise<any> {
+  return paperlessRequest(path, { params });
 }
 
 function documentUrl(id: number): string {
@@ -152,6 +169,149 @@ server.tool(
   async () => {
     const data = await paperlessFetch("/api/document_types/", { page_size: 100 });
     return textResult(data.results ?? data);
+  }
+);
+
+server.tool(
+  "update_document",
+  "Update metadata of an existing Paperless document (title, correspondent, document type, tags, archive serial number, storage path). Only provided fields are changed.",
+  {
+    id: z.number().int().describe("Document ID"),
+    title: z.string().optional(),
+    correspondent: z.number().int().nullable().optional().describe("Correspondent ID, or null to clear"),
+    document_type: z.number().int().nullable().optional().describe("Document type ID, or null to clear"),
+    tags: z.array(z.number().int()).optional().describe("Full replacement list of tag IDs"),
+    archive_serial_number: z.number().int().nullable().optional(),
+    storage_path: z.number().int().nullable().optional().describe("Storage path ID, or null to clear"),
+  },
+  async ({ id, ...fields }) => {
+    const doc = await paperlessRequest(`/api/documents/${id}/`, { method: "PATCH", json: fields });
+    return textResult({ ...doc, url: documentUrl(id) });
+  }
+);
+
+server.tool(
+  "delete_document",
+  "Permanently delete a Paperless document. Destructive and irreversible — requires confirm: true.",
+  {
+    id: z.number().int().describe("Document ID"),
+    confirm: z.boolean().describe("Must be true to actually delete. Ask the user for explicit confirmation first."),
+  },
+  async ({ id, confirm }) => {
+    if (!confirm) {
+      return textResult({ deleted: false, message: "Not deleted: confirm was not true." });
+    }
+    await paperlessRequest(`/api/documents/${id}/`, { method: "DELETE" });
+    return textResult({ deleted: true, id });
+  }
+);
+
+server.tool(
+  "upload_document",
+  "Upload a new document into Paperless from a file on disk. Paperless processes uploads asynchronously; the returned task ID can be used to look up the resulting document later in the Paperless UI.",
+  {
+    file_path: z.string().describe("Absolute path to the file to upload, readable by the MCP server process"),
+    title: z.string().optional(),
+    correspondent: z.number().int().optional().describe("Correspondent ID"),
+    document_type: z.number().int().optional().describe("Document type ID"),
+    tags: z.array(z.number().int()).optional().describe("Tag IDs to apply"),
+  },
+  async ({ file_path, title, correspondent, document_type, tags }) => {
+    if (!existsSync(file_path)) {
+      throw new Error(`File not found: ${file_path}`);
+    }
+    const bytes = readFileSync(file_path);
+    const form = new FormData();
+    form.append("document", new Blob([bytes]), file_path.split("/").pop() ?? "document");
+    if (title) form.append("title", title);
+    if (correspondent !== undefined) form.append("correspondent", String(correspondent));
+    if (document_type !== undefined) form.append("document_type", String(document_type));
+    for (const tagId of tags ?? []) form.append("tags", String(tagId));
+
+    const taskId = await paperlessRequest("/api/documents/post_document/", { method: "POST", form });
+    return textResult({
+      queued: true,
+      task_id: taskId,
+      note: "Paperless imports asynchronously; check the Paperless UI or search shortly for the new document.",
+    });
+  }
+);
+
+server.tool(
+  "create_correspondent",
+  "Create a new correspondent (sender/institution) in Paperless.",
+  { name: z.string() },
+  async ({ name }) => textResult(await paperlessRequest("/api/correspondents/", { method: "POST", json: { name } }))
+);
+
+server.tool(
+  "update_correspondent",
+  "Rename an existing correspondent.",
+  { id: z.number().int(), name: z.string() },
+  async ({ id, name }) =>
+    textResult(await paperlessRequest(`/api/correspondents/${id}/`, { method: "PATCH", json: { name } }))
+);
+
+server.tool(
+  "delete_correspondent",
+  "Permanently delete a correspondent. Destructive — requires confirm: true.",
+  { id: z.number().int(), confirm: z.boolean() },
+  async ({ id, confirm }) => {
+    if (!confirm) return textResult({ deleted: false, message: "Not deleted: confirm was not true." });
+    await paperlessRequest(`/api/correspondents/${id}/`, { method: "DELETE" });
+    return textResult({ deleted: true, id });
+  }
+);
+
+server.tool(
+  "create_tag",
+  "Create a new tag in Paperless.",
+  { name: z.string(), color: z.string().optional().describe("Hex color, e.g. #ff0000") },
+  async ({ name, color }) =>
+    textResult(await paperlessRequest("/api/tags/", { method: "POST", json: { name, color } }))
+);
+
+server.tool(
+  "update_tag",
+  "Rename or recolor an existing tag.",
+  { id: z.number().int(), name: z.string().optional(), color: z.string().optional() },
+  async ({ id, ...fields }) => textResult(await paperlessRequest(`/api/tags/${id}/`, { method: "PATCH", json: fields }))
+);
+
+server.tool(
+  "delete_tag",
+  "Permanently delete a tag. Destructive — requires confirm: true.",
+  { id: z.number().int(), confirm: z.boolean() },
+  async ({ id, confirm }) => {
+    if (!confirm) return textResult({ deleted: false, message: "Not deleted: confirm was not true." });
+    await paperlessRequest(`/api/tags/${id}/`, { method: "DELETE" });
+    return textResult({ deleted: true, id });
+  }
+);
+
+server.tool(
+  "create_document_type",
+  "Create a new document type in Paperless.",
+  { name: z.string() },
+  async ({ name }) => textResult(await paperlessRequest("/api/document_types/", { method: "POST", json: { name } }))
+);
+
+server.tool(
+  "update_document_type",
+  "Rename an existing document type.",
+  { id: z.number().int(), name: z.string() },
+  async ({ id, name }) =>
+    textResult(await paperlessRequest(`/api/document_types/${id}/`, { method: "PATCH", json: { name } }))
+);
+
+server.tool(
+  "delete_document_type",
+  "Permanently delete a document type. Destructive — requires confirm: true.",
+  { id: z.number().int(), confirm: z.boolean() },
+  async ({ id, confirm }) => {
+    if (!confirm) return textResult({ deleted: false, message: "Not deleted: confirm was not true." });
+    await paperlessRequest(`/api/document_types/${id}/`, { method: "DELETE" });
+    return textResult({ deleted: true, id });
   }
 );
 
